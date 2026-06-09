@@ -1,0 +1,13 @@
+.env
+.env.*
+node_modules
+vendor
+public/build
+public/hot
+storage/*.key
+.git
+.gitignore
+*.md
+tests
+.idea
+.vscode
