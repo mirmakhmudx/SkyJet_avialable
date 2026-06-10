@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
-use App\Models\Airport;
 use Inertia\Inertia;
 
 class LiveFlightController extends Controller
@@ -38,7 +37,7 @@ class LiveFlightController extends Controller
                 $base = [
                     'hex'      => $ac['hex'],
                     'flight'   => $callsign,
-                    'type'     => $ac['t'] ?? '—',
+                    'type'     => $ac['t'] ?? 'â€”',
                     'lat'      => $ac['lat'],
                     'lon'      => $ac['lon'],
                     'altitude' => $ac['alt_baro'] ?? 0,
@@ -54,7 +53,6 @@ class LiveFlightController extends Controller
             })
             ->values();
 
-        // Faqat route topilganlarni oldinga, lekin hammasini qaytaramiz
         $sorted = $flights->sortByDesc('has_route')->values();
 
         return response()->json([
@@ -65,7 +63,7 @@ class LiveFlightController extends Controller
         ]);
     }
 
-    // Callsign -> origin/dest (ICAO) -> koordinata (1 soat cache)
+    // Callsign -> origin/dest (ICAO) -> koordinata (hexdb API, bazaga qaramaydi)
     private function lookupRoute(string $callsign): ?array
     {
         return Cache::remember("route:{$callsign}", 3600, function () use ($callsign) {
@@ -76,19 +74,41 @@ class LiveFlightController extends Controller
                     return null;
                 }
                 [$oIcao, $dIcao] = array_pad(explode('-', $body, 2), 2, null);
-                $origin = Airport::where('icao', $oIcao)->first(['code','icao','city','country','latitude','longitude']);
-                $dest   = Airport::where('icao', $dIcao)->first(['code','icao','city','country','latitude','longitude']);
+
+                $origin = $this->lookupAirport($oIcao);
+                $dest   = $this->lookupAirport($dIcao);
                 if (!$origin || !$dest) return null;
 
                 return [
-                    'origin_code' => $origin->code,
-                    'origin_city' => $origin->city,
-                    'origin_lat'  => (float)$origin->latitude,
-                    'origin_lon'  => (float)$origin->longitude,
-                    'dest_code'   => $dest->code,
-                    'dest_city'   => $dest->city,
-                    'dest_lat'    => (float)$dest->latitude,
-                    'dest_lon'    => (float)$dest->longitude,
+                    'origin_code' => $origin['code'],
+                    'origin_city' => $origin['city'],
+                    'origin_lat'  => $origin['lat'],
+                    'origin_lon'  => $origin['lon'],
+                    'dest_code'   => $dest['code'],
+                    'dest_city'   => $dest['city'],
+                    'dest_lat'    => $dest['lat'],
+                    'dest_lon'    => $dest['lon'],
+                ];
+            } catch (\Throwable $e) {
+                return null;
+            }
+        });
+    }
+
+    // ICAO -> aeroport koordinatasi (hexdb airport API, 1 kun cache)
+    private function lookupAirport(?string $icao): ?array
+    {
+        if (!$icao) return null;
+        return Cache::remember("airport:{$icao}", 86400, function () use ($icao) {
+            try {
+                $r = Http::timeout(5)->get("https://hexdb.io/api/v1/airport/icao/{$icao}");
+                $d = $r->json();
+                if (!isset($d['latitude'], $d['longitude'])) return null;
+                return [
+                    'code' => $d['iata'] ?? $icao,
+                    'city' => $d['region_name'] ?? ($d['airport'] ?? $icao),
+                    'lat'  => (float) $d['latitude'],
+                    'lon'  => (float) $d['longitude'],
                 ];
             } catch (\Throwable $e) {
                 return null;

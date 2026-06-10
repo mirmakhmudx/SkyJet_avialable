@@ -8,6 +8,7 @@ return new class extends Migration {
         Schema::create('airports', function (Blueprint $table) {
             $table->id();
             $table->string('code', 3)->unique();
+            $table->string('icao', 4)->nullable()->index();
             $table->string('name');
             $table->string('city');
             $table->string('country');
